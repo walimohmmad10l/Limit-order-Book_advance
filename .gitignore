@@ -1,0 +1,29 @@
+# Build artifacts
+build/
+out/
+cmake-build-*/
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+*.dll
+*.so
+*.dylib
+*.pyd
+
+# Profiling / benchmark outputs
+*.perf
+perf.data*
+*.csv
+*.json
+!benchmarks/configs/*.json
+
+# IDE / OS
+.vscode/
+.vs/
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+
