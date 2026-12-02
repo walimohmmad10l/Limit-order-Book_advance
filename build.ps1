@@ -31,6 +31,10 @@ Write-Host "[build] Compiling test_phase4_pipeline ($Config)..."
 & g++ @cxxFlags -pthread tests/test_phase4_pipeline.cpp -o build/test_phase4_pipeline.exe
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host "[build] Compiling test_nse_tbt ($Config)..."
+& g++ @cxxFlags -pthread tests/test_nse_tbt.cpp -o build/test_nse_tbt.exe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host "[build] Compiling fuzz_diff ($Config)..."
 & g++ @cxxFlags tests/fuzz_diff.cpp -o build/fuzz_diff.exe
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -65,6 +69,10 @@ if ($RunTests) {
 
     Write-Host "[test] Running build/test_phase4_pipeline.exe..."
     & .\build\test_phase4_pipeline.exe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host "[test] Running build/test_nse_tbt.exe..."
+    & .\build\test_nse_tbt.exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "[test] Running build/fuzz_diff.exe --ops=250000..."

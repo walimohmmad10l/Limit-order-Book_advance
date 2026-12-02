@@ -1,5 +1,6 @@
 #include "lob/itch5.hpp"
 #include "lob/journal.hpp"
+#include "lob/nse_tbt.hpp"
 #include "lob/spsc_ring_buffer.hpp"
 #include "lob/thread_pipeline.hpp"
 #include "lob/v1_stl_book.hpp"
@@ -200,6 +201,66 @@ void run_guided_demo() {
     print_book(itch_book);
 }
 
+void run_nse_demo() {
+    std::cout << "\n[NSE MTBT + SPSC PIPELINE] Replaying little-endian RELIANCE (token=2885, 1 tick = INR 0.05)...\n";
+    constexpr uint32_t RELIANCE = 2885;
+    std::vector<uint8_t> mtbt_stream;
+    nse_tbt::NseTbtEncoder::append_new_order(mtbt_stream, 1, 1, 100, 1001, RELIANCE, Side::Buy, 295000, 150);
+    nse_tbt::NseTbtEncoder::append_new_order(mtbt_stream, 1, 2, 200, 1002, RELIANCE, Side::Buy, 294950, 200);
+    nse_tbt::NseTbtEncoder::append_new_order(mtbt_stream, 1, 3, 300, 1003, RELIANCE, Side::Sell, 295100, 120);
+    nse_tbt::NseTbtEncoder::append_trade(mtbt_stream, 1, 4, 400, 9999, 1003, RELIANCE, 295100, 45, Side::Buy);
+    nse_tbt::NseTbtEncoder::append_modify_order(mtbt_stream, 1, 5, 500, 1001, RELIANCE, Side::Buy, 295000, 100);
+
+    V3BitmapOrderBook nse_book(V3Config{50'000, 70'000, 10'000});
+    VectorTradeSink nse_sink;
+    SpscRingBuffer<EngineCommand> ring(1024);
+    nse_tbt::SeqGapTracker tracker;
+    nse_tbt::NseTbtBookAdapter adapter(RELIANCE, 5);
+
+    const PipelineResult res = run_spsc_pipeline(
+        ring,
+        nse_book,
+        nse_sink,
+        [&](SpscRingBuffer<EngineCommand>& r) {
+            nse_tbt::parse_mtbt_stream(
+                mtbt_stream,
+                tracker,
+                [&](const nse_tbt::DecodedMtbtMsg& msg) {
+                    adapter.translate(
+                        msg,
+                        [&](const OrderRequest& req) {
+                            const auto cmd = EngineCommand::make_submit(req, read_tsc());
+                            while (!r.try_push(cmd)) {
+                            }
+                        },
+                        [&](OrderId id) {
+                            const auto cmd = EngineCommand::make_cancel(id, read_tsc());
+                            while (!r.try_push(cmd)) {
+                            }
+                        },
+                        [&](const ModifyRequest& mod) {
+                            const auto cmd = EngineCommand::make_modify(mod, read_tsc());
+                            while (!r.try_push(cmd)) {
+                            }
+                        });
+                },
+                [](uint16_t, uint32_t, uint32_t) {});
+        },
+        0,
+        1,
+        16);
+
+    const auto tob = nse_book.top_of_book();
+    std::cout << "  Processed " << res.ops_processed << " NSE MTBT commands, trades="
+              << nse_sink.trades.size() << ", gaps=" << tracker.gap_count() << "\n";
+    std::cout << std::fixed << std::setprecision(2)
+              << "  RELIANCE Best Bid: INR " << (static_cast<double>(tob.best_bid * 5) / 100.0)
+              << " (" << tob.best_bid_qty << ")"
+              << " | Best Ask: INR " << (static_cast<double>(tob.best_ask * 5) / 100.0)
+              << " (" << tob.best_ask_qty << ")\n" << std::dec;
+    print_book(nse_book);
+}
+
 OrderType parse_type(const std::string& s) {
     if (s == "mkt" || s == "market") return OrderType::Market;
     if (s == "ioc") return OrderType::IOC;
@@ -319,6 +380,11 @@ void run_interactive() {
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--demo") {
         run_guided_demo();
+        run_nse_demo();
+        return 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--nse-demo") {
+        run_nse_demo();
         return 0;
     }
     run_interactive();

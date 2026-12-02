@@ -40,6 +40,10 @@ add_executable(test_phase4_pipeline tests/test_phase4_pipeline.cpp)
 target_link_libraries(test_phase4_pipeline PRIVATE lob_core)
 add_test(NAME Phase4PipelineTests COMMAND test_phase4_pipeline)
 
+add_executable(test_nse_tbt tests/test_nse_tbt.cpp)
+target_link_libraries(test_nse_tbt PRIVATE lob_core)
+add_test(NAME NseMtbtTests COMMAND test_nse_tbt)
+
 add_executable(fuzz_diff tests/fuzz_diff.cpp)
 target_link_libraries(fuzz_diff PRIVATE lob_core)
 add_test(NAME DifferentialFuzz3Way COMMAND fuzz_diff --ops=200000)

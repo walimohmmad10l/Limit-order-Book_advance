@@ -1,6 +1,19 @@
 # Low-Latency C++20 Limit Order Book & Matching Engine
 
-A deterministic, multi-architecture **Limit Order Book (LOB) & Matching Engine** built in **C++20** with a **Lock-Free SPSC I/O pipeline**, **zero-copy NASDAQ ITCH 5.0 binary decoder**, **binary write-ahead journal**, **3-way differential fuzzer**, and a **native C++ Python extension** for quantitative market-making research.
+A deterministic, multi-architecture **Limit Order Book (LOB) & Matching Engine** built in **C++20** with a **Lock-Free SPSC I/O pipeline**, **zero-copy NASDAQ ITCH 5.0 & Indian NSE MTBT binary protocol codecs**, a **64-byte binary write-ahead recovery journal**, a **3-way differential fuzzer**, and a **native CPython C++ extension** for quantitative market-making research.
+
+---
+
+## Exchange Protocols & Market Semantics
+
+This repository implements zero-copy L3 order-by-order binary codecs and feed adapters for **two major global equity exchange protocols**, translating both into fixed-point integer ticks with zero heap allocations on the decode path:
+
+| Exchange / Protocol | Header | Wire Endianness | Price Representation | Supported Messages & Features |
+| :--- | :--- | :--- | :--- | :--- |
+| **NASDAQ TotalView-ITCH 5.0** | `include/lob/itch5.hpp` | Big-Endian (Network Order) | 4-decimal fixed-point (`$0.0001` ticks) | `'A'` Add, `'F'` Add MPID, `'E'` Order Executed, `'X'` Partial Cancel, `'D'` Delete, `'U'` Replace; 2B length-framed stream decoder |
+| **NSE India MTBT (Multicast Tick-by-Tick)** | `include/lob/nse_tbt.hpp` | Little-Endian (x86 Native) | Integer **paise** (`₹0.05` equity tick scaling) | `STREAM_HEADER` (`msg_len`, `stream_id`, `seq_no`), `'N'` New, `'M'` Modify, `'X'` Cancel, `'T'` Trade; per-stream `SeqGapTracker` & security `token` filtering |
+
+> **Data Scope Note:** Live NSE MTBT / BSE EOBI UDP multicast feeds require exchange colocation. Included tests and CLI demos (`--demo`, `--nse-demo`) encode/decode valid binary ITCH 5.0 and NSE MTBT wire streams deterministically offline, while `parse_framed_stream` and `parse_mtbt_stream` can also replay external raw binary captures.
 
 ---
 
@@ -25,6 +38,7 @@ All three matching engines implement the compile-time `OrderBookEngine` C++20 `c
 * **Modify Rules:** Same-price quantity reduction preserves FIFO time priority; quantity increase or repricing cancels and re-submits to the back of the queue (crossing if aggressive).
 * **Lock-Free SPSC Pipeline:** Cache-line-isolated (`alignas(64)`) `SpscRingBuffer<EngineCommand>` with `acquire`/`release` ordering and local `head_cache_`/`tail_cache_` shadows to eliminate MESI cache-line ping-pong.
 * **NASDAQ ITCH 5.0 Codec (`itch5.hpp`):** Zero-copy big-endian parser/encoder for `'A'`, `'F'`, `'E'`, `'X'`, `'D'`, and `'U'` messages.
+* **Indian NSE MTBT Codec (`nse_tbt.hpp`):** Zero-copy little-endian parser/encoder for NSE Multicast Tick-by-Tick (`STREAM_HEADER`, `'N'`, `'M'`, `'X'`, `'T'`) in integer **paise** (e.g., 5-paise `₹0.05` equity ticks) with per-stream `SeqGapTracker` UDP gap/duplicate detection and token filtering.
 * **Binary Write-Ahead Journal (`journal.hpp`):** 64-byte (`sizeof(EngineCommand) == 64`) binary command log for deterministic crash-recovery replay.
 
 ---
@@ -52,12 +66,14 @@ All three engines (`V1 == V2 == V3`) are fuzz-tested side-by-side across randomi
 
 ### 3. Quant Trader Market-Making Simulation (`python/market_maker_sim.py`, 12,000 steps)
 
-Native CPython C++20 extension (`lob_py.pyd`) wrapping `V3BitmapOrderBook`:
+Native CPython C++20 extension (`lob_py.pyd`) wrapping `V3BitmapOrderBook` over an Ornstein-Uhlenbeck mean-reverting + informed-flow L3 simulation:
 
-| Strategy | Fills | End Inv | Max |Inv| | Final PnL | Max Drawdown | Sharpe |
+| Strategy | Fills | End Inv | Max \|Inv\| | Final PnL | Max Drawdown | Sharpe |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Naive Symmetric MM` | 445 | -89 | 127 | 4,390.00 | 881.00 | 1.77 |
 | **`Skewed-OBI MM`** | 420 | **-10** | **39** | 3,864.00 | **92.50** | **6.96** |
+
+> *(`Max |Inv|` and `Max Drawdown` reflect risk reduction via Order-Book-Imbalance microprice + Avellaneda-Stoikov-style inventory skew quoting with `PostOnly` orders.)*
 
 ---
 
@@ -69,8 +85,9 @@ Native CPython C++20 extension (`lob_py.pyd`) wrapping `V3BitmapOrderBook`:
 # Compile all tests, benchmarks, CLI, and Python extension + run full test suite
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -Config Release
 
-# 1. Watch a guided step-by-step market walkthrough + ITCH/SPSC demo
+# 1. Watch a guided step-by-step market walkthrough + ITCH/NSE MTBT/SPSC demo
 .\build\lob_cli.exe --demo
+.\build\lob_cli.exe --nse-demo
 
 # 2. Interactive order book REPL (submit buy/sell/cancel/modify and inspect L2 depth)
 .\build\lob_cli.exe
@@ -109,7 +126,8 @@ include/lob/
   price_bitmap.hpp       # 3-level 64-bit hierarchical occupancy bitmap (<bit> intrinsics)
   v3_bitmap_book.hpp     # V3 bitmap-accelerated sparse/tight matching engine
   spsc_ring_buffer.hpp   # Lock-free cache-line-isolated SPSC ring buffer
-  itch5.hpp              # Zero-copy binary NASDAQ ITCH 5.0 parser, encoder & feed adapter
+  itch5.hpp              # Zero-copy big-endian NASDAQ ITCH 5.0 parser, encoder & adapter
+  nse_tbt.hpp            # Zero-copy little-endian NSE MTBT codec (paise ticks, seq-gap tracker)
   journal.hpp            # 64-byte EngineCommand envelope & binary write-ahead recovery journal
   thread_pipeline.hpp    # Pinned 2-thread SPSC pipeline & calibrated __rdtsc() helpers
 src/
@@ -124,6 +142,7 @@ tests/
   test_v2_and_map.cpp    # V2 flat engine, OrderPool & backward-shift map tests
   test_v3_and_bitmap.cpp # 3-level PriceBitmap boundary & sparse jump tests
   test_phase4_pipeline.cpp # SPSC 1M stress, ITCH 5.0 replay & journal recovery tests
+  test_nse_tbt.cpp       # NSE MTBT little-endian, seq-gap detection & SPSC replay tests
   fuzz_diff.cpp          # 3-way differential fuzzer (V1 == V2 == V3)
 ```
 
